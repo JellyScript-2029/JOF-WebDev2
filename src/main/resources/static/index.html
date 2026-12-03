@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pet Clinic Tracker — Week 13 (F1)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Pet Clinic Tracker</h1>
+    <p class="subtitle">Week 13 (F1): MySQL-Backed REST Read Interface</p>
+  </header>
+
+  <main class="layout">
+    <section class="card">
+      <div class="toolbar">
+        <h2>Registered Pets</h2>
+        <div class="controls">
+          <select id="species-filter" aria-label="Filter by species">
+            <option value="">All Species</option>
+            <option value="Dog">Dog</option>
+            <option value="Cat">Cat</option>
+            <option value="Bird">Bird (Empty State Test)</option>
+          </select>
+          <button id="reload-btn" type="button">Reload</button>
+        </div>
+      </div>
+      <p id="list-status" class="status" role="status">Initializing...</p>
+      <ul id="pet-list" class="record-list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Selected Pet Details</h2>
+      <p id="detail-status" class="status">Click a pet from the list to view details.</p>
+      <dl id="pet-detail" class="detail-grid hidden"></dl>
+
+      <div class="lookup-box">
+        <label for="lookup-id">Lookup by Pet ID (try 999 for 404):</label>
+        <div class="lookup-row">
+          <input id="lookup-id" type="number" min="1" placeholder="e.g. 1" />
+          <button id="lookup-btn" type="button">Fetch ID</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

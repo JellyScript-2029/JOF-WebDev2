@@ -1,0 +1,148 @@
+* {
+  box-sizing: border-box;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 2rem;
+  background: #f6f8f7;
+  color: #1f2933;
+}
+
+header {
+  max-width: 960px;
+  margin: 0 auto 1.5rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  color: #033520;
+}
+
+.subtitle {
+  margin: 0;
+  color: #52606d;
+}
+
+.layout {
+  max-width: 960px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid #d9e2ec;
+  border-radius: 10px;
+  padding: 1.25rem;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.controls {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.status {
+  font-size: 0.9rem;
+  color: #52606d;
+  margin: 0.75rem 0;
+}
+
+.status.error {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.record-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.record-list button {
+  width: 100%;
+  text-align: left;
+  padding: 0.75rem;
+  border: 1px solid #cbd2d9;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #1f2933;
+  cursor: pointer;
+}
+
+.record-list button:hover {
+  background: #e6f4ea;
+  border-color: #2d6a4f;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 0.5rem 1rem;
+  margin: 1rem 0;
+}
+
+.detail-grid dt {
+  font-weight: 600;
+  color: #3e4c59;
+}
+
+.detail-grid dd {
+  margin: 0;
+}
+
+.hidden {
+  display: none;
+}
+
+.lookup-box {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e4e7eb;
+}
+
+.lookup-row {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+button {
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid #2d6a4f;
+  background: #2d6a4f;
+  color: #fff;
+  cursor: pointer;
+}
+
+select,
+input {
+  padding: 0.5rem;
+  border: 1px solid #cbd2d9;
+  border-radius: 6px;
+}
+
+input {
+  width: 120px;
+}
+
+@media (max-width: 720px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
