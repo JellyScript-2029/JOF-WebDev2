@@ -1,0 +1,10 @@
+mysql> SELECT id, microchip_number, name, species, breed, owner_id FROM pet ORDER BY id;
++----+------------------+---------+---------+-------------------+----------+
+| id | microchip_number | name    | species | breed             | owner_id |
++----+------------------+---------+---------+-------------------+----------+
+|  1 | MC-2025-1001     | Mochi   | Dog     | Shih Tzu          |        1 |
+|  2 | MC-2025-1002     | Biscoff | Cat     | British Shorthair |        1 |
+|  3 | MC-2025-1003     | Koda    | Dog     | Aspin             |        2 |
+|  4 | MC-2025-1004     | Luna    | Cat     | Siamese           |        3 |
++----+------------------+---------+---------+-------------------+----------+
+4 rows in set (0.025 sec)
