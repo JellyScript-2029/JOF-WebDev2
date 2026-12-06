@@ -3,45 +3,129 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pet Clinic Tracker — Week 13 (F1)</title>
+  <title>Pet Clinic Tracker — Week 14 (F2)</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header>
     <h1>Pet Clinic Tracker</h1>
-    <p class="subtitle">Week 13 (F1): MySQL-Backed REST Read Interface</p>
+    <p class="subtitle">Week 14 (F2): Two-Resource CRUD &amp; Atomic Vaccination Workflow</p>
   </header>
 
-  <main class="layout">
+  <main class="layout-grid">
+    <!-- SECTION 1: PETS CRUD -->
     <section class="card">
       <div class="toolbar">
-        <h2>Registered Pets</h2>
+        <h2>1. Pets (CRUD)</h2>
         <div class="controls">
           <select id="species-filter" aria-label="Filter by species">
             <option value="">All Species</option>
             <option value="Dog">Dog</option>
             <option value="Cat">Cat</option>
-            <option value="Bird">Bird (Empty State Test)</option>
+            <option value="Bird">Bird (Empty Test)</option>
           </select>
-          <button id="reload-btn" type="button">Reload</button>
+          <button id="reload-pets-btn" type="button" class="btn-secondary">Reload</button>
         </div>
       </div>
-      <p id="list-status" class="status" role="status">Initializing...</p>
+
+      <p id="pet-status" class="status" role="status">Loading pets...</p>
       <ul id="pet-list" class="record-list"></ul>
+
+      <form id="pet-form" class="crud-form">
+        <h3 id="pet-form-title">Add New Pet</h3>
+        <input type="hidden" id="pet-id" />
+
+        <label for="pet-name">Pet Name *</label>
+        <input id="pet-name" type="text" required maxlength="80" placeholder="e.g. Bella" />
+
+        <label for="pet-species">Species *</label>
+        <select id="pet-species" required>
+          <option value="Dog">Dog</option>
+          <option value="Cat">Cat</option>
+          <option value="Bird">Bird</option>
+        </select>
+
+        <label for="pet-breed">Breed</label>
+        <input id="pet-breed" type="text" maxlength="80" placeholder="e.g. Poodle" />
+
+        <label for="pet-microchip">Microchip Number *</label>
+        <input id="pet-microchip" type="text" required maxlength="40" placeholder="e.g. MC-2025-1005" />
+
+        <label for="pet-owner-select">Owner (from API) *</label>
+        <select id="pet-owner-select" required></select>
+
+        <div class="form-actions">
+          <button id="pet-submit-btn" type="submit">Save Pet</button>
+          <button id="pet-cancel-btn" type="button" class="btn-secondary">Clear / Cancel</button>
+        </div>
+      </form>
     </section>
 
+    <!-- SECTION 2: OWNERS CRUD -->
     <section class="card">
-      <h2>Selected Pet Details</h2>
-      <p id="detail-status" class="status">Click a pet from the list to view details.</p>
-      <dl id="pet-detail" class="detail-grid hidden"></dl>
-
-      <div class="lookup-box">
-        <label for="lookup-id">Lookup by Pet ID (try 999 for 404):</label>
-        <div class="lookup-row">
-          <input id="lookup-id" type="number" min="1" placeholder="e.g. 1" />
-          <button id="lookup-btn" type="button">Fetch ID</button>
-        </div>
+      <div class="toolbar">
+        <h2>2. Pet Owners (CRUD)</h2>
+        <button id="reload-owners-btn" type="button" class="btn-secondary">Reload</button>
       </div>
+
+      <p id="owner-status" class="status" role="status">Loading owners...</p>
+      <ul id="owner-list" class="record-list"></ul>
+
+      <form id="owner-form" class="crud-form">
+        <h3 id="owner-form-title">Add New Owner</h3>
+        <input type="hidden" id="owner-id" />
+
+        <label for="owner-fullname">Full Name *</label>
+        <input id="owner-fullname" type="text" required maxlength="120" placeholder="e.g. Clara Reyes" />
+
+        <label for="owner-email">Email *</label>
+        <input id="owner-email" type="email" required maxlength="150" placeholder="e.g. clara.reyes@example.com" />
+
+        <div class="form-actions">
+          <button id="owner-submit-btn" type="submit">Save Owner</button>
+          <button id="owner-cancel-btn" type="button" class="btn-secondary">Clear / Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- SECTION 3: ATOMIC VACCINATION WORKFLOW -->
+    <section class="card full-span">
+      <h2>3. Atomic Clinic Workflow: Administer Vaccination</h2>
+      <p class="hint">Locks target Pet row (<code>FOR UPDATE</code>), inserts vaccination record, and updates Pet status in one transaction.</p>
+
+      <p id="vax-status" class="status" role="status">Ready to record vaccination.</p>
+
+      <form id="vax-form" class="workflow-form">
+        <div>
+          <label for="vax-pet-select">Select Pet *</label>
+          <select id="vax-pet-select" required></select>
+        </div>
+
+        <div>
+          <label for="vax-vaccine-select">Select Vaccine *</label>
+          <select id="vax-vaccine-select" required></select>
+        </div>
+
+        <div>
+          <label for="vax-date">Administered Date *</label>
+          <input id="vax-date" type="date" required />
+        </div>
+
+        <div>
+          <label for="vax-due">Next Due Date</label>
+          <input id="vax-due" type="date" />
+        </div>
+
+        <label class="checkbox-label">
+          <input id="vax-simulate-fail" type="checkbox" />
+          Simulate post-write failure (test atomic rollback)
+        </label>
+
+        <button id="vax-submit-btn" type="submit">Record Vaccination</button>
+      </form>
+
+      <h3>Recorded Vaccinations</h3>
+      <ul id="vax-list" class="record-list"></ul>
     </section>
   </main>
 
