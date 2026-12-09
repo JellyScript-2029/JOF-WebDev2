@@ -1,13 +1,37 @@
 const API_BASE = "";
 
+let csrfState = { headerName: "X-XSRF-TOKEN", token: "" };
+let currentUser = null;
+
+function setStatus(elementId, message, isError = false) {
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  el.textContent = message;
+  el.className = isError ? "status-text error" : "status-text";
+}
+
+async function refreshCsrfToken() {
+  const res = await fetch(`${API_BASE}/api/auth/csrf`, { credentials: "same-origin" });
+  if (res.ok) {
+    csrfState = await res.json();
+  }
+}
+
 async function request(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const headers = { ...(options.headers || {}) };
+
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    if (!csrfState.token) {
+      await refreshCsrfToken();
+    }
+    headers[csrfState.headerName] = csrfState.token;
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      "Accept": "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {})
-    },
-    ...options
+    ...options,
+    credentials: "same-origin",
+    headers
   });
 
   const type = response.headers.get("content-type") || "";
@@ -18,49 +42,99 @@ async function request(path, options = {}) {
       : await response.text();
 
   if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    if (typeof body === "object" && body !== null) {
-      const fieldDetails = Array.isArray(body.errors) && body.errors.length > 0
-        ? " — " + body.errors.map(e => `${e.field}: ${e.message}`).join("; ")
-        : "";
-      message = `${body.message || "Error"}${fieldDetails} (${response.status})`;
+    if (response.status === 401) {
+      updateAuthUI(null, "Authentication required or session expired (401). Please sign in.");
     }
-    const err = new Error(message);
-    err.status = response.status;
-    err.details = body;
-    throw err;
+    const message = typeof body === "object" && body !== null && body.message
+      ? body.message
+      : `Request failed (${response.status})`;
+    const error = new Error(`${message} (${response.status})`);
+    error.status = response.status;
+    error.details = body;
+    throw error;
   }
   return body;
 }
 
-function setStatus(el, text, isError = false) {
-  el.textContent = text;
-  el.classList.toggle("error", isError);
+function updateAuthUI(user, customMessage = null) {
+  currentUser = user;
+  const badge = document.getElementById("authBadge");
+  const status = document.getElementById("authStatus");
+  const loginUser = document.getElementById("loginUsername");
+  const loginPass = document.getElementById("loginPassword");
+  const loginBtn = document.getElementById("loginBtn");
+  const logoutBtn = document.getElementById("logoutBtn");
+
+  if (user && user.authenticated) {
+    const isStaff = Array.isArray(user.roles) && user.roles.includes("ROLE_STAFF");
+    badge.textContent = `Signed in as: ${user.username} (${isStaff ? "STAFF — Read/Write" : "VIEWER — Read-Only"})`;
+    status.textContent = customMessage || (isStaff
+      ? "Full CRUD and atomic vaccination workflow enabled."
+      : "Read-only session active. Backend enforces 403 Forbidden on write requests.");
+    status.className = "status-text";
+    loginUser.style.display = "none";
+    loginPass.style.display = "none";
+    loginBtn.style.display = "none";
+    logoutBtn.style.display = "inline-block";
+  } else {
+    badge.textContent = "Status: Signed out (Anonymous)";
+    status.textContent = customMessage || "Sign in as viewer (read-only) or staff (full CRUD + vaccinations).";
+    status.className = customMessage && customMessage.includes("(401)") ? "status-text error" : "status-text";
+    loginUser.style.display = "inline-block";
+    loginPass.style.display = "inline-block";
+    loginBtn.style.display = "inline-block";
+    logoutBtn.style.display = "none";
+  }
 }
 
-// OWNERS CRUD
-async function loadOwners() {
-  const statusEl = document.querySelector("#owner-status");
-  const listEl = document.querySelector("#owner-list");
-  const ownerSelect = document.querySelector("#pet-owner-select");
-  listEl.replaceChildren();
-  ownerSelect.replaceChildren();
-  setStatus(statusEl, "Loading owners...");
+function clearWorkspaceLists() {
+  document.getElementById("petsList").replaceChildren();
+  document.getElementById("ownersList").replaceChildren();
+  document.getElementById("vaccinationsList").replaceChildren();
+  setStatus("petStatus", "Sign in to load pets.");
+  setStatus("ownerStatus", "Sign in to load pet owners.");
+  setStatus("vaccinationStatus", "Sign in to load vaccination history.");
+}
 
+async function reloadAllData() {
+  await Promise.all([
+    loadOwners(),
+    loadPets(),
+    loadVaccines(),
+    loadVaccinations()
+  ]);
+}
+
+// ============================================================================
+// 1. Pet Owners CRUD
+// ============================================================================
+async function loadOwners() {
+  setStatus("ownerStatus", "Loading owners...");
   try {
     const owners = await request("/api/owners");
-    if (owners.length === 0) {
-      setStatus(statusEl, "No owners found.");
-      return;
-    }
+    const list = document.getElementById("ownersList");
+    const ownerSelect = document.getElementById("petOwnerSelect");
+    const selectedOwnerId = ownerSelect.value;
+
+    list.replaceChildren();
+    ownerSelect.innerHTML = '<option value="">-- Select Pet Owner --</option>';
 
     for (const owner of owners) {
-      // Populate list row
-      const li = document.createElement("li");
-      li.className = "record-item";
+      const opt = document.createElement("option");
+      opt.value = owner.id;
+      opt.textContent = `#${owner.id} — ${owner.fullName}`;
+      ownerSelect.appendChild(opt);
 
-      const info = document.createElement("span");
-      info.textContent = `#${owner.id} — ${owner.fullName} (${owner.email}) · Pets: ${owner.petCount}`;
+      const card = document.createElement("div");
+      card.className = "item-row";
+
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `#${owner.id} — ${owner.fullName}`;
+      const sub = document.createElement("div");
+      sub.className = "muted";
+      sub.textContent = `(${owner.email}) · Pets: ${owner.petCount ?? 0}`;
+      info.append(title, sub);
 
       const actions = document.createElement("div");
       actions.className = "row-actions";
@@ -69,127 +143,119 @@ async function loadOwners() {
       editBtn.type = "button";
       editBtn.className = "btn-secondary";
       editBtn.textContent = "Edit";
-      editBtn.addEventListener("click", () => startEditOwner(owner));
+      editBtn.onclick = () => {
+        document.getElementById("ownerId").value = owner.id;
+        document.getElementById("ownerFullName").value = owner.fullName;
+        document.getElementById("ownerEmail").value = owner.email;
+        document.getElementById("ownerFormHeading").textContent = `Edit Owner #${owner.id}`;
+      };
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn-danger";
       delBtn.textContent = "Delete";
-      delBtn.addEventListener("click", () => deleteOwner(owner));
+      delBtn.onclick = async () => {
+        if (!confirm(`Delete owner '${owner.fullName}' (#${owner.id})?`)) return;
+        try {
+          await request(`/api/owners/${owner.id}`, { method: "DELETE" });
+          await reloadAllData();
+          setStatus("ownerStatus", `Deleted owner #${owner.id} (${owner.fullName}).`);
+        } catch (err) {
+          setStatus("ownerStatus", err.message, true);
+        }
+      };
 
       actions.append(editBtn, delBtn);
-      li.append(info, actions);
-      listEl.append(li);
-
-      // Populate Pet form owner dropdown
-      const opt = document.createElement("option");
-      opt.value = String(owner.id);
-      opt.textContent = `#${owner.id} — ${owner.fullName}`;
-      ownerSelect.append(opt);
+      card.append(info, actions);
+      list.appendChild(card);
     }
 
-    setStatus(statusEl, `Loaded ${owners.length} owner(s).`);
+    if (selectedOwnerId) ownerSelect.value = selectedOwnerId;
+    setStatus("ownerStatus", owners.length ? `Loaded ${owners.length} owner(s).` : "No owners found.");
   } catch (err) {
-    setStatus(statusEl, err.message, true);
+    setStatus("ownerStatus", err.message, true);
   }
-}
-
-function startEditOwner(owner) {
-  document.querySelector("#owner-form-title").textContent = `Edit Owner #${owner.id}`;
-  document.querySelector("#owner-id").value = String(owner.id);
-  document.querySelector("#owner-fullname").value = owner.fullName;
-  document.querySelector("#owner-email").value = owner.email;
 }
 
 function resetOwnerForm() {
-  document.querySelector("#owner-form-title").textContent = "Add New Owner";
-  document.querySelector("#owner-id").value = "";
-  document.querySelector("#owner-form").reset();
+  document.getElementById("ownerId").value = "";
+  document.getElementById("ownerForm").reset();
+  document.getElementById("ownerFormHeading").textContent = "Add New Owner";
 }
 
-async function submitOwnerForm(event) {
-  event.preventDefault();
-  const statusEl = document.querySelector("#owner-status");
-  const submitBtn = document.querySelector("#owner-submit-btn");
-  const id = document.querySelector("#owner-id").value.trim();
+document.getElementById("ownerForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("saveOwnerBtn");
+  btn.disabled = true;
+
+  const id = document.getElementById("ownerId").value.trim();
   const payload = {
-    fullName: document.querySelector("#owner-fullname").value.trim(),
-    email: document.querySelector("#owner-email").value.trim()
+    fullName: document.getElementById("ownerFullName").value.trim(),
+    email: document.getElementById("ownerEmail").value.trim()
   };
 
-  submitBtn.disabled = true;
   try {
     if (id) {
-      await request(`/api/owners/${encodeURIComponent(id)}`, {
+      await request(`/api/owners/${id}`, {
         method: "PUT",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      setStatus(statusEl, `Updated owner #${id}.`);
+      setStatus("ownerStatus", `Updated owner #${id}.`);
     } else {
-      const created = await request("/api/owners", {
+      await request("/api/owners", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      setStatus(statusEl, `Created owner #${created.id} (${created.fullName}).`);
+      setStatus("ownerStatus", `Created owner '${payload.fullName}'.`);
     }
     resetOwnerForm();
-    await loadOwners();
+    await reloadAllData();
   } catch (err) {
-    setStatus(statusEl, err.message, true);
+    setStatus("ownerStatus", err.message, true);
   } finally {
-    submitBtn.disabled = false;
+    btn.disabled = false;
   }
-}
+});
 
-async function deleteOwner(owner) {
-  const statusEl = document.querySelector("#owner-status");
-  if (!window.confirm(`Delete owner #${owner.id} (${owner.fullName})?`)) {
-    return;
-  }
-  try {
-    await request(`/api/owners/${encodeURIComponent(owner.id)}`, { method: "DELETE" });
-    setStatus(statusEl, `Deleted owner #${owner.id}.`);
-    if (document.querySelector("#owner-id").value === String(owner.id)) {
-      resetOwnerForm();
-    }
-    await loadOwners();
-  } catch (err) {
-    setStatus(statusEl, err.message, true);
-  }
-}
+document.getElementById("cancelOwnerBtn").addEventListener("click", resetOwnerForm);
+document.getElementById("reloadOwnersBtn").addEventListener("click", loadOwners);
 
-// PETS CRUD
+// ============================================================================
+// 2. Pets CRUD
+// ============================================================================
 async function loadPets() {
-  const statusEl = document.querySelector("#pet-status");
-  const listEl = document.querySelector("#pet-list");
-  const vaxPetSelect = document.querySelector("#vax-pet-select");
-  const species = document.querySelector("#species-filter").value;
-
-  listEl.replaceChildren();
-  setStatus(statusEl, "Loading pets...");
+  setStatus("petStatus", "Loading pets...");
+  const species = document.getElementById("speciesFilter").value;
+  const query = species ? `?species=${encodeURIComponent(species)}&page=0&size=50` : "?page=0&size=50";
 
   try {
-    const query = species
-      ? `/api/pets?page=0&size=50&species=${encodeURIComponent(species)}`
-      : `/api/pets?page=0&size=50`;
-    const page = await request(query);
-    const pets = Array.isArray(page) ? page : page.content;
+    const page = await request(`/api/pets${query}`);
+    const pets = Array.isArray(page) ? page : (page.content || []);
+    const list = document.getElementById("petsList");
+    const vacPetSelect = document.getElementById("vacPetSelect");
+    const selectedVacPet = vacPetSelect.value;
 
-    if (!species) {
-      vaxPetSelect.replaceChildren();
-    }
-
-    if (pets.length === 0) {
-      setStatus(statusEl, species ? `No ${species} pets found.` : "No pets found.");
-      return;
-    }
+    list.replaceChildren();
+    vacPetSelect.innerHTML = '<option value="">-- Select Pet --</option>';
 
     for (const pet of pets) {
-      const li = document.createElement("li");
-      li.className = "record-item";
+      const opt = document.createElement("option");
+      opt.value = pet.id;
+      opt.textContent = `#${pet.id} — ${pet.name} (${pet.species})`;
+      vacPetSelect.appendChild(opt);
 
-      const info = document.createElement("span");
-      info.textContent = `#${pet.id} — ${pet.name} (${pet.species} · ${pet.breed || "N/A"} · ${pet.microchipNumber}) [Owner #${pet.ownerId}]`;
+      const card = document.createElement("div");
+      card.className = "item-row";
+
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `#${pet.id} — ${pet.name} (${pet.species} · ${pet.breed || "Mixed"} · ${pet.microchipNumber})`;
+      const sub = document.createElement("div");
+      sub.className = "muted";
+      sub.textContent = `[Owner #${pet.ownerId}]`;
+      info.append(title, sub);
 
       const actions = document.createElement("div");
       actions.className = "row-actions";
@@ -198,179 +264,223 @@ async function loadPets() {
       editBtn.type = "button";
       editBtn.className = "btn-secondary";
       editBtn.textContent = "Edit";
-      editBtn.addEventListener("click", () => startEditPet(pet));
+      editBtn.onclick = () => {
+        document.getElementById("petId").value = pet.id;
+        document.getElementById("petName").value = pet.name;
+        document.getElementById("petSpecies").value = pet.species;
+        document.getElementById("petBreed").value = pet.breed || "";
+        document.getElementById("petMicrochip").value = pet.microchipNumber;
+        document.getElementById("petOwnerSelect").value = pet.ownerId;
+        document.getElementById("petFormHeading").textContent = `Edit Pet #${pet.id}`;
+      };
 
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn-danger";
       delBtn.textContent = "Delete";
-      delBtn.addEventListener("click", () => deletePet(pet));
+      delBtn.onclick = async () => {
+        if (!confirm(`Delete pet '${pet.name}' (#${pet.id})?`)) return;
+        try {
+          await request(`/api/pets/${pet.id}`, { method: "DELETE" });
+          await reloadAllData();
+          setStatus("petStatus", `Deleted pet #${pet.id} (${pet.name}).`);
+        } catch (err) {
+          setStatus("petStatus", err.message, true);
+        }
+      };
 
       actions.append(editBtn, delBtn);
-      li.append(info, actions);
-      listEl.append(li);
-
-      if (!species) {
-        const opt = document.createElement("option");
-        opt.value = String(pet.id);
-        opt.textContent = `#${pet.id} — ${pet.name} (${pet.species})`;
-        vaxPetSelect.append(opt);
-      }
+      card.append(info, actions);
+      list.appendChild(card);
     }
 
-    setStatus(statusEl, `Loaded ${pets.length} pet(s).`);
+    if (selectedVacPet) vacPetSelect.value = selectedVacPet;
+    setStatus("petStatus", pets.length ? `Loaded ${pets.length} pet(s).` : "No pets found.");
   } catch (err) {
-    setStatus(statusEl, err.message, true);
-  }
-}
-
-function startEditPet(pet) {
-  document.querySelector("#pet-form-title").textContent = `Edit Pet #${pet.id}`;
-  document.querySelector("#pet-id").value = String(pet.id);
-  document.querySelector("#pet-name").value = pet.name;
-  document.querySelector("#pet-species").value = pet.species;
-  document.querySelector("#pet-breed").value = pet.breed || "";
-  document.querySelector("#pet-microchip").value = pet.microchipNumber;
-  if (pet.ownerId) {
-    document.querySelector("#pet-owner-select").value = String(pet.ownerId);
+    setStatus("petStatus", err.message, true);
   }
 }
 
 function resetPetForm() {
-  document.querySelector("#pet-form-title").textContent = "Add New Pet";
-  document.querySelector("#pet-id").value = "";
-  document.querySelector("#pet-form").reset();
+  document.getElementById("petId").value = "";
+  document.getElementById("petForm").reset();
+  document.getElementById("petFormHeading").textContent = "Add New Pet";
 }
 
-async function submitPetForm(event) {
-  event.preventDefault();
-  const statusEl = document.querySelector("#pet-status");
-  const submitBtn = document.querySelector("#pet-submit-btn");
-  const id = document.querySelector("#pet-id").value.trim();
+document.getElementById("petForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("savePetBtn");
+  btn.disabled = true;
 
+  const id = document.getElementById("petId").value.trim();
   const payload = {
-    name: document.querySelector("#pet-name").value.trim(),
-    species: document.querySelector("#pet-species").value,
-    breed: document.querySelector("#pet-breed").value.trim() || null,
-    microchipNumber: document.querySelector("#pet-microchip").value.trim(),
-    ownerId: Number(document.querySelector("#pet-owner-select").value)
+    name: document.getElementById("petName").value.trim(),
+    species: document.getElementById("petSpecies").value,
+    breed: document.getElementById("petBreed").value.trim(),
+    microchipNumber: document.getElementById("petMicrochip").value.trim(),
+    ownerId: Number(document.getElementById("petOwnerSelect").value)
   };
 
-  submitBtn.disabled = true;
   try {
     if (id) {
-      await request(`/api/pets/${encodeURIComponent(id)}`, {
+      await request(`/api/pets/${id}`, {
         method: "PUT",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      setStatus(statusEl, `Updated pet #${id}.`);
+      setStatus("petStatus", `Updated pet #${id}.`);
     } else {
-      const created = await request("/api/pets", {
+      await request("/api/pets", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      setStatus(statusEl, `Created pet #${created.id} (${created.name}).`);
+      setStatus("petStatus", `Created pet '${payload.name}'.`);
     }
     resetPetForm();
-    await Promise.all([loadPets(), loadOwners()]);
+    await reloadAllData();
   } catch (err) {
-    setStatus(statusEl, err.message, true);
+    setStatus("petStatus", err.message, true);
   } finally {
-    submitBtn.disabled = false;
+    btn.disabled = false;
   }
-}
+});
 
-async function deletePet(pet) {
-  const statusEl = document.querySelector("#pet-status");
-  if (!window.confirm(`Delete pet #${pet.id} (${pet.name})?`)) {
-    return;
-  }
+document.getElementById("cancelPetBtn").addEventListener("click", resetPetForm);
+document.getElementById("reloadPetsBtn").addEventListener("click", loadPets);
+document.getElementById("speciesFilter").addEventListener("change", loadPets);
+
+// ============================================================================
+// 3. Atomic Vaccination Workflow
+// ============================================================================
+async function loadVaccines() {
   try {
-    await request(`/api/pets/${encodeURIComponent(pet.id)}`, { method: "DELETE" });
-    setStatus(statusEl, `Deleted pet #${pet.id}.`);
-    if (document.querySelector("#pet-id").value === String(pet.id)) {
-      resetPetForm();
-    }
-    await Promise.all([loadPets(), loadOwners()]);
-  } catch (err) {
-    setStatus(statusEl, err.message, true);
-  }
-}
-
-// ATOMIC VACCINATION WORKFLOW
-async function loadVaccinesAndRecords() {
-  const statusEl = document.querySelector("#vax-status");
-  const vaxSelect = document.querySelector("#vax-vaccine-select");
-  const listEl = document.querySelector("#vax-list");
-
-  vaxSelect.replaceChildren();
-  listEl.replaceChildren();
-
-  try {
-    const [vaccines, records] = await Promise.all([
-      request("/api/vaccines"),
-      request("/api/vaccinations")
-    ]);
+    const vaccines = await request("/api/vaccines");
+    const select = document.getElementById("vacVaccineSelect");
+    const current = select.value;
+    select.innerHTML = '<option value="">-- Select Vaccine --</option>';
 
     for (const v of vaccines) {
       const opt = document.createElement("option");
-      opt.value = String(v.id);
+      opt.value = v.id;
       opt.textContent = `#${v.id} — ${v.name} (${v.manufacturer})`;
-      vaxSelect.append(opt);
+      select.appendChild(opt);
     }
-
-    for (const rec of records) {
-      const li = document.createElement("li");
-      li.className = "record-item";
-      li.textContent = `Record #${rec.id}: ${rec.petName} (Pet #${rec.petId}) received ${rec.vaccineName} on ${rec.administeredDate} (Next due: ${rec.nextDueDate || "N/A"})`;
-      listEl.append(li);
-    }
+    if (current) select.value = current;
   } catch (err) {
-    setStatus(statusEl, err.message, true);
+    setStatus("vaccinationStatus", err.message, true);
   }
 }
 
-async function submitVaccinationForm(event) {
-  event.preventDefault();
-  const statusEl = document.querySelector("#vax-status");
-  const submitBtn = document.querySelector("#vax-submit-btn");
+async function loadVaccinations() {
+  try {
+    const records = await request("/api/vaccinations");
+    const list = document.getElementById("vaccinationsList");
+    list.replaceChildren();
+
+    if (!records.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No vaccinations recorded yet.";
+      list.appendChild(empty);
+      return;
+    }
+
+    for (const r of records) {
+      const card = document.createElement("div");
+      card.className = "item-row";
+      const text = document.createElement("span");
+      text.textContent = `Record #${r.id}: ${r.petName} (Pet #${r.petId}) received ${r.vaccineName} on ${r.administeredDate} (Next due: ${r.nextDueDate || "N/A"})`;
+      card.appendChild(text);
+      list.appendChild(card);
+    }
+  } catch (err) {
+    setStatus("vaccinationStatus", err.message, true);
+  }
+}
+
+document.getElementById("vaccinationForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("recordVacBtn");
+  btn.disabled = true;
 
   const payload = {
-    petId: Number(document.querySelector("#vax-pet-select").value),
-    vaccineId: Number(document.querySelector("#vax-vaccine-select").value),
-    administeredDate: document.querySelector("#vax-date").value,
-    nextDueDate: document.querySelector("#vax-due").value || null,
-    simulateFailureAfterFirstWrite: document.querySelector("#vax-simulate-fail").checked
+    petId: Number(document.getElementById("vacPetSelect").value),
+    vaccineId: Number(document.getElementById("vacVaccineSelect").value),
+    administeredDate: document.getElementById("vacAdminDate").value,
+    nextDueDate: document.getElementById("vacNextDueDate").value || null,
+    simulateFailure: document.getElementById("simulateFailure").checked
   };
 
-  submitBtn.disabled = true;
   try {
     const result = await request("/api/vaccinations", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
-    setStatus(statusEl, `Committed vaccination #${result.id} for ${result.petName} and updated pet status.`);
-    document.querySelector("#vax-simulate-fail").checked = false;
-    await Promise.all([loadPets(), loadVaccinesAndRecords()]);
+    await reloadAllData();
+    setStatus("vaccinationStatus", `Recorded vaccination #${result.id} for ${result.petName} (${result.vaccineName}).`);
   } catch (err) {
-    setStatus(statusEl, err.message, true);
+    setStatus("vaccinationStatus", err.message, true);
   } finally {
-    submitBtn.disabled = false;
+    btn.disabled = false;
+  }
+});
+
+// ============================================================================
+// 4. Authentication Initialization & Event Handlers
+// ============================================================================
+async function initAuth() {
+  await refreshCsrfToken();
+  try {
+    const me = await request("/api/auth/me");
+    updateAuthUI(me);
+    await reloadAllData();
+  } catch (_) {
+    updateAuthUI(null);
+    clearWorkspaceLists();
   }
 }
 
-// Wire listeners
-document.querySelector("#reload-owners-btn").addEventListener("click", loadOwners);
-document.querySelector("#owner-form").addEventListener("submit", submitOwnerForm);
-document.querySelector("#owner-cancel-btn").addEventListener("click", resetOwnerForm);
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("loginBtn");
+  btn.disabled = true;
 
-document.querySelector("#reload-pets-btn").addEventListener("click", loadPets);
-document.querySelector("#species-filter").addEventListener("change", loadPets);
-document.querySelector("#pet-form").addEventListener("submit", submitPetForm);
-document.querySelector("#pet-cancel-btn").addEventListener("click", resetPetForm);
+  const username = document.getElementById("loginUsername").value.trim();
+  const password = document.getElementById("loginPassword").value;
 
-document.querySelector("#vax-form").addEventListener("submit", submitVaccinationForm);
+  try {
+    await refreshCsrfToken();
+    const user = await request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password })
+    });
+    await refreshCsrfToken(); // Rotate CSRF token on authentication state change
+    document.getElementById("loginPassword").value = "";
+    updateAuthUI(user, `Welcome, ${user.username}!`);
+    await reloadAllData();
+  } catch (err) {
+    updateAuthUI(null, err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
-// Initial load
-document.querySelector("#vax-date").valueAsDate = new Date();
-Promise.all([loadOwners(), loadPets(), loadVaccinesAndRecords()]);
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  try {
+    await request("/api/auth/logout", { method: "POST" });
+  } finally {
+    await refreshCsrfToken();
+    updateAuthUI(null, "Signed out. Protected API routes now return 401 Unauthorized.");
+    clearWorkspaceLists();
+  }
+});
+
+window.addEventListener("DOMContentLoaded", () => {
+  const today = new Date().toISOString().split("T")[0];
+  document.getElementById("vacAdminDate").value = today;
+  document.getElementById("vacNextDueDate").value = today;
+  initAuth();
+});
