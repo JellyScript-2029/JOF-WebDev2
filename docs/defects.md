@@ -1,0 +1,7 @@
+# WEBDEV2 Week 16 (F4) — Defect Log & Resolution Summary
+
+| Defect ID | Severity | Area | Description | Root Cause | Fix & Verification | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **DEF-WEB-01** | Medium | CSRF Token Rotation on Login | First mutation immediately after `POST /api/auth/login` failed with `403` when reusing the pre-login `XSRF-TOKEN`. | Spring Security rotates the CSRF token upon authentication to prevent session/CSRF fixation. | Updated frontend (`app.js`) to re-fetch `/api/auth/csrf` immediately after login and logout before issuing state-changing requests. Verified via **API-03** & **API-04**. | **Fixed & Verified** |
+| **DEF-WEB-02** | Low | JSON Error Responses on `401`/`403` | Default Spring Security error handling returned HTML login redirects instead of structured JSON for `/api/**` routes. | Default `AuthenticationEntryPoint` and `AccessDeniedHandler` were not customized for REST endpoints. | Configured custom JSON `AuthenticationEntryPoint` (`401`) and `AccessDeniedHandler` (`403`) in `SecurityConfig`. Verified via **API-01**, **API-03**, and **API-04**. | **Fixed & Verified** |
+| **DEF-WEB-03** | Low | Hibernate DDL Mode in Production Config | `ddl-auto=update` would attempt schema alterations at startup and fail under least-privilege `petclinic_app`. | Runtime DB user intentionally lacks `CREATE`/`ALTER`/`DROP` privileges. | Standardized `spring.jpa.hibernate.ddl-auto=validate` in `application.properties` so schema changes remain strictly administrator-controlled. | **Fixed & Verified** |
