@@ -409,7 +409,7 @@ document.getElementById("vaccinationForm").addEventListener("submit", async (e) 
     vaccineId: Number(document.getElementById("vacVaccineSelect").value),
     administeredDate: document.getElementById("vacAdminDate").value,
     nextDueDate: document.getElementById("vacNextDueDate").value || null,
-    simulateFailure: document.getElementById("simulateFailure").checked
+    simulateFailureAfterFirstWrite: document.getElementById("simulateFailure").checked
   };
 
   try {

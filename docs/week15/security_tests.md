@@ -1,0 +1,14 @@
+# WEBDEV2 Week 15 (F3) — Security Verification Matrix
+
+All eight required security scenarios were executed against `http://localhost:8080` backed by MySQL (`petclinic_capstone` running as `'petclinic_app'@'localhost'`). Sensitive cookies and passwords are redacted.
+
+| Test ID | Scenario | Identity & Role | Session / CSRF Context | HTTP Request | Expected Status & Behavior | Actual Result | MySQL State Impact |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **ST-01** | Anonymous protected read denied | Anonymous (signed out) | No `JSESSIONID` | `GET /api/pets` | `401 Unauthorized` JSON; UI stays signed out | `401 Unauthorized` (`{"status":401,"error":"Unauthorized",...}`) | Unchanged |
+| **ST-02** | Valid login succeeds | `staff` (`ROLE_STAFF`, `ROLE_VIEWER`) | Valid `X-XSRF-TOKEN` + valid credentials | `POST /api/auth/login` | `200 OK`; `HttpOnly` `JSESSIONID` issued; CSRF rotated | `200 OK` (`{"authenticated":true,"username":"staff",...}`) | Unchanged |
+| **ST-03** | Invalid password denied | `staff` (wrong password) | Valid `X-XSRF-TOKEN` | `POST /api/auth/login` | `401 Unauthorized`; no session established | `401 Unauthorized` (`Invalid username or password.`) | Unchanged |
+| **ST-04** | Permitted read-only role reads | `viewer` (`ROLE_VIEWER`) | Valid `viewer` `JSESSIONID` | `GET /api/pets` & `GET /api/owners` | `200 OK` with JSON records rendered in UI | `200 OK` (`4` pets and `3` owners loaded) | Unchanged |
+| **ST-05** | Read-only role cannot mutate (direct API check) | `viewer` (`ROLE_VIEWER`) | Valid `viewer` `JSESSIONID` + valid `X-XSRF-TOKEN` | `POST /api/owners` & `DELETE /api/pets/1` | `403 Forbidden` (blocked by `hasRole("STAFF")`) | `403 Forbidden` (`Access denied: insufficient privileges...`) | Unchanged (`3` owners, `4` pets) |
+| **ST-06** | Authorized manager can mutate | `staff` (`ROLE_STAFF`) | Valid `staff` `JSESSIONID` + valid `X-XSRF-TOKEN` | `POST /api/owners` → `DELETE /api/owners/{id}` | `201 Created` then `204 No Content`; persists in MySQL | `201 Created` & `204 No Content` | Persisted & cleaned up |
+| **ST-07** | Missing/invalid CSRF mutation denied | `staff` (`ROLE_STAFF`) | Valid `staff` `JSESSIONID`, **omitted/bad** `X-XSRF-TOKEN` | `POST /api/owners` (no CSRF header) | `403 Forbidden` blocked by CSRF filter | `403 Forbidden` | Unchanged (`3` owners) |
+| **ST-08** | Logout invalidates session access | `staff` → signed out | Invalidated `JSESSIONID` after `POST /api/auth/logout` | `POST /api/auth/logout` then `GET /api/pets` | Logout `200 OK`; subsequent `GET /api/pets` returns `401` | Logout `200 OK`; `GET /api/pets` returned `401 Unauthorized` | Unchanged |

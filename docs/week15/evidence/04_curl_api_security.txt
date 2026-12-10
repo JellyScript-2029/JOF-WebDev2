@@ -1,0 +1,159 @@
+-- ============================================================================
+-- 1. Anonymous protected read -> expects 401 Unauthorized
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i http://localhost:8080/api/pets
+HTTP/1.1 401 
+Set-Cookie: XSRF-TOKEN=<REDACTED>; Path=/
+Set-Cookie: JSESSIONID=<REDACTED>; Path=/; HttpOnly; SameSite=Lax
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json;charset=ISO-8859-1
+Content-Length: 90
+Date: Wed, 09 Dec 2026 06:35:09 GMT
+
+{"status":401,"error":"Unauthorized","message":"Authentication required. Please sign in."}
+
+-- ============================================================================
+-- 2. Invalid password login -> expects 401 Unauthorized
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt -c cookies.txt -X POST http://localhost:8080/api/auth/login `
+  -H "Content-Type: application/json" -H "X-XSRF-TOKEN: <REDACTED>" `
+  -d '{"username":"staff","password":"WrongPass!"}'
+HTTP/1.1 401 
+Vary: Origin
+Vary: Access-Control-Request-Method
+Vary: Access-Control-Request-Headers
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json
+Transfer-Encoding: chunked
+Date: Wed, 09 Dec 2026 06:35:38 GMT
+
+{"status":401,"message":"Invalid username or password.","error":"Unauthorized"}
+
+-- ============================================================================
+-- 3. Valid viewer login -> expects 200 OK (ROLE_VIEWER)
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt -c cookies.txt -X POST http://localhost:8080/api/auth/login `
+  -H "Content-Type: application/json" -H "X-XSRF-TOKEN: <REDACTED>" `
+  -d '{"username":"viewer","password":"<REDACTED>"}'
+HTTP/1.1 200 
+Vary: Origin
+Vary: Access-Control-Request-Method
+Vary: Access-Control-Request-Headers
+Set-Cookie: JSESSIONID=<REDACTED>; Path=/; HttpOnly; SameSite=Lax
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json
+Transfer-Encoding: chunked
+Date: Wed, 09 Dec 2026 06:35:44 GMT
+
+{"authenticated":true,"roles":["ROLE_VIEWER","FACTOR_PASSWORD"],"username":"viewer"}
+
+-- ============================================================================
+-- 4. Viewer mutation WITH valid CSRF -> expects 403 Forbidden (role check)
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt -X POST http://localhost:8080/api/owners `
+  -H "Content-Type: application/json" -H "X-XSRF-TOKEN: <REDACTED>" `
+  -d '{"fullName":"Blocked Viewer","email":"blocked@example.test"}'
+HTTP/1.1 403 
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json;charset=ISO-8859-1
+Content-Length: 116
+Date: Wed, 09 Dec 2026 06:36:13 GMT
+
+{"status":403,"error":"Forbidden","message":"Access denied: insufficient privileges or missing/invalid CSRF token."}
+
+-- ============================================================================
+-- 5. Valid staff login -> expects 200 OK (ROLE_STAFF)
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt -c cookies.txt -X POST http://localhost:8080/api/auth/login `
+  -H "Content-Type: application/json" -H "X-XSRF-TOKEN: <REDACTED>" `
+  -d '{"username":"staff","password":"<REDACTED>"}'
+HTTP/1.1 200 
+Vary: Origin
+Vary: Access-Control-Request-Method
+Vary: Access-Control-Request-Headers
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json
+Transfer-Encoding: chunked
+Date: Wed, 09 Dec 2026 06:36:18 GMT
+
+{"authenticated":true,"roles":["ROLE_STAFF","ROLE_VIEWER","FACTOR_PASSWORD"],"username":"staff"}
+
+-- ============================================================================
+-- 6. Staff mutation WITHOUT CSRF header -> expects 403 Forbidden (CSRF check)
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt -X POST http://localhost:8080/api/owners `
+  -H "Content-Type: application/json" `
+  -d '{"fullName":"No CSRF Test","email":"nocsrf@example.test"}'
+HTTP/1.1 403 
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json;charset=ISO-8859-1
+Content-Length: 116
+Date: Wed, 09 Dec 2026 06:36:25 GMT
+
+{"status":403,"error":"Forbidden","message":"Access denied: insufficient privileges or missing/invalid CSRF token."}
+
+-- ============================================================================
+-- 7. Staff logout & subsequent protected read -> expects 200 OK then 401
+-- ============================================================================
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt -c cookies.txt -X POST http://localhost:8080/api/auth/logout `
+  -H "X-XSRF-TOKEN: <REDACTED>"
+HTTP/1.1 200 
+Vary: Origin
+Vary: Access-Control-Request-Method
+Vary: Access-Control-Request-Headers
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json
+Transfer-Encoding: chunked
+Date: Wed, 09 Dec 2026 06:36:54 GMT
+
+{"authenticated":false,"message":"Logged out successfully."}
+
+PS C:\Users\figue\OneDrive\Documents\JOF-WebDev2> curl.exe -i -b cookies.txt http://localhost:8080/api/pets
+HTTP/1.1 401 
+Set-Cookie: JSESSIONID=<REDACTED>; Path=/; HttpOnly; SameSite=Lax
+X-Content-Type-Options: nosniff
+X-XSS-Protection: 0
+Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+Pragma: no-cache
+Expires: 0
+X-Frame-Options: DENY
+Content-Type: application/json;charset=ISO-8859-1
+Content-Length: 90
+Date: Wed, 09 Dec 2026 06:37:00 GMT
+
+{"status":401,"error":"Unauthorized","message":"Authentication required. Please sign in."}
