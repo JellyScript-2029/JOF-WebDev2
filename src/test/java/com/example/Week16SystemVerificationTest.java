@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.example.dto.CreatePetRequest;
 import com.example.dto.PetOwnerRequest;
+import com.example.dto.VaccinationRequest;
 import com.example.entity.Vaccine;
+import com.example.exception.BadRequestException;
+import com.example.exception.ConflictException;
 import com.example.exception.DuplicateMicrochipException;
 import com.example.exception.ResourceNotFoundException;
 import com.example.repository.PetOwnerRepository;
@@ -14,6 +17,7 @@ import com.example.repository.PetVaccinationRepository;
 import com.example.repository.VaccineRepository;
 import com.example.service.PetOwnerService;
 import com.example.service.PetService;
+import com.example.service.VaccinationService;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,21 +28,33 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
 class Week16SystemVerificationTest {
 
     @LocalServerPort
     private int port;
+
+    @Value("${app.security.viewer-password}")
+    private String viewerPassword;
+
+    @Value("${app.security.staff-password}")
+    private String staffPassword;
 
     @Autowired
     private PetOwnerService petOwnerService;
 
     @Autowired
     private PetService petService;
+
+    @Autowired
+    private VaccinationService vaccinationService;
 
     @Autowired
     private PetOwnerRepository petOwnerRepository;
@@ -86,7 +102,7 @@ class Week16SystemVerificationTest {
     }
 
     // =========================================================================
-    // A. Service Layer Tests (3 Tests)
+    // A. Service Layer & Business Rule Tests (4 Tests)
     // =========================================================================
 
     @Test
@@ -126,8 +142,30 @@ class Week16SystemVerificationTest {
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
+    @Test
+    @Transactional
+    void svc04_rejectsVaccinationWithDueDateBeforeAdministeredDate_andRejectsInUseOwnerDelete() {
+        var pet = petRepository.findAll().stream().findFirst().orElseThrow();
+        var vaccine = vaccineRepository.findAll().stream().findFirst().orElseThrow();
+
+        VaccinationRequest invalidDates = new VaccinationRequest(
+                pet.getId(),
+                vaccine.getId(),
+                LocalDate.of(2026, 6, 10),
+                LocalDate.of(2026, 6, 1),
+                false);
+        assertThatThrownBy(() -> vaccinationService.recordVaccination(invalidDates))
+                .isInstanceOf(BadRequestException.class);
+
+        if (pet.getOwner() != null) {
+            Long ownerId = pet.getOwner().getId();
+            assertThatThrownBy(() -> petOwnerService.delete(ownerId))
+                    .isInstanceOf(ConflictException.class);
+        }
+    }
+
     // =========================================================================
-    // B. API & Security Enforcement Tests (5 Tests)
+    // B. API & Security Enforcement Tests (7 Tests)
     // =========================================================================
 
     @Test
@@ -141,38 +179,48 @@ class Week16SystemVerificationTest {
     }
 
     @Test
-    void api02_viewerCanReadPets_returns200() throws Exception {
+    void api02_viewerCanReadPetsAndReport_returns200() throws Exception {
         HttpClient client = newSessionClient();
-        assertThat(login(client, "viewer", "ViewerPass123!").statusCode()).isEqualTo(200);
+        assertThat(login(client, "viewer", viewerPassword).statusCode()).isEqualTo(200);
 
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url("/api/pets"))).GET().build();
-        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+        HttpRequest petsReq = HttpRequest.newBuilder(URI.create(url("/api/pets"))).GET().build();
+        HttpResponse<String> petsResp = client.send(petsReq, HttpResponse.BodyHandlers.ofString());
+        assertThat(petsResp.statusCode()).isEqualTo(200);
+        assertThat(petsResp.body()).contains("\"content\"");
 
-        assertThat(resp.statusCode()).isEqualTo(200);
-        assertThat(resp.body()).contains("\"content\"");
+        HttpRequest reportReq = HttpRequest.newBuilder(URI.create(url("/api/reports/vaccinations"))).GET().build();
+        HttpResponse<String> reportResp = client.send(reportReq, HttpResponse.BodyHandlers.ofString());
+        assertThat(reportResp.statusCode()).isEqualTo(200);
+        assertThat(reportResp.body()).contains("vaccinesReceived");
     }
 
     @Test
-    void api03_viewerAttemptingMutationWithCsrf_returns403() throws Exception {
+    void api03_viewerAttemptingPostOrPatchWithCsrf_returns403() throws Exception {
         HttpClient client = newSessionClient();
-        assertThat(login(client, "viewer", "ViewerPass123!").statusCode()).isEqualTo(200);
+        assertThat(login(client, "viewer", viewerPassword).statusCode()).isEqualTo(200);
         String csrf = fetchCsrfToken(client);
 
-        String body = "{\"fullName\":\"Blocked Viewer\",\"email\":\"blocked.w16@example.test\"}";
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url("/api/owners")))
+        String postBody = "{\"fullName\":\"Blocked Viewer\",\"email\":\"blocked.w16@example.test\"}";
+        HttpRequest postReq = HttpRequest.newBuilder(URI.create(url("/api/owners")))
                 .header("Content-Type", "application/json")
                 .header("X-XSRF-TOKEN", csrf)
-                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .POST(HttpRequest.BodyPublishers.ofString(postBody))
                 .build();
-        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+        assertThat(client.send(postReq, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
 
-        assertThat(resp.statusCode()).isEqualTo(403);
+        var targetPet = petRepository.findAll().stream().findFirst().orElseThrow();
+        HttpRequest patchReq = HttpRequest.newBuilder(URI.create(url("/api/pets/" + targetPet.getId())))
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", csrf)
+                .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"name\":\"Tampered\"}"))
+                .build();
+        assertThat(client.send(patchReq, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
     }
 
     @Test
     void api04_staffMutationWithoutCsrf_returns403() throws Exception {
         HttpClient client = newSessionClient();
-        assertThat(login(client, "staff", "StaffPass123!").statusCode()).isEqualTo(200);
+        assertThat(login(client, "staff", staffPassword).statusCode()).isEqualTo(200);
 
         String body = "{\"fullName\":\"Missing CSRF\",\"email\":\"nocsrf.w16@example.test\"}";
         HttpRequest req = HttpRequest.newBuilder(URI.create(url("/api/owners")))
@@ -187,7 +235,7 @@ class Week16SystemVerificationTest {
     @Test
     void api05_staffValidationFailureWithCsrf_returns400() throws Exception {
         HttpClient client = newSessionClient();
-        assertThat(login(client, "staff", "StaffPass123!").statusCode()).isEqualTo(200);
+        assertThat(login(client, "staff", staffPassword).statusCode()).isEqualTo(200);
         String csrf = fetchCsrfToken(client);
 
         String invalidBody = "{\"fullName\":\"\",\"email\":\"not-an-email\"}";
@@ -199,6 +247,23 @@ class Week16SystemVerificationTest {
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
 
         assertThat(resp.statusCode()).isEqualTo(400);
+        assertThat(resp.body()).contains("\"errors\"");
+    }
+
+    @Test
+    void api06_logoutInvalidatesSessionAndBlocksSubsequentRead() throws Exception {
+        HttpClient client = newSessionClient();
+        assertThat(login(client, "viewer", viewerPassword).statusCode()).isEqualTo(200);
+        String csrf = fetchCsrfToken(client);
+
+        HttpRequest logoutReq = HttpRequest.newBuilder(URI.create(url("/api/auth/logout")))
+                .header("X-XSRF-TOKEN", csrf)
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build();
+        assertThat(client.send(logoutReq, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+
+        HttpRequest afterLogout = HttpRequest.newBuilder(URI.create(url("/api/pets"))).GET().build();
+        assertThat(client.send(afterLogout, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(401);
     }
 
     // =========================================================================
@@ -222,8 +287,9 @@ class Week16SystemVerificationTest {
                 .orElseGet(() -> vaccineRepository.save(new Vaccine("Rabies Core", "VetBio")).getId());
 
         long countBefore = petVaccinationRepository.count();
+        Long createdVaccinationId = null;
         HttpClient client = newSessionClient();
-        assertThat(login(client, "staff", "StaffPass123!").statusCode()).isEqualTo(200);
+        assertThat(login(client, "staff", staffPassword).statusCode()).isEqualTo(200);
 
         try {
             String csrf = fetchCsrfToken(client);
@@ -246,7 +312,17 @@ class Week16SystemVerificationTest {
 
             assertThat(postResp.statusCode()).isEqualTo(201);
             assertThat(petVaccinationRepository.count()).isEqualTo(countBefore + 1);
+            var updatedPet = petRepository.findById(createdPet.getId()).orElseThrow();
+            assertThat(updatedPet.getBreed()).contains("[Vaccinated]");
+
+            Matcher idMatcher = Pattern.compile("\"id\"\\s*:\\s*(\\d+)").matcher(postResp.body());
+            if (idMatcher.find()) {
+                createdVaccinationId = Long.parseLong(idMatcher.group(1));
+            }
         } finally {
+            if (createdVaccinationId != null) {
+                petVaccinationRepository.deleteById(createdVaccinationId);
+            }
             String csrf = fetchCsrfToken(client);
             HttpRequest delPet = HttpRequest.newBuilder(URI.create(url("/api/pets/" + createdPet.getId())))
                     .header("X-XSRF-TOKEN", csrf)
@@ -259,7 +335,15 @@ class Week16SystemVerificationTest {
 
     @Test
     void tx02_atomicVaccinationSimulatedFailure_rollsBackWithZeroSideEffects() throws Exception {
-        var targetPet = petRepository.findAll().stream().findFirst().orElseThrow();
+        var owner = petOwnerRepository.findAll().stream().findFirst().orElseThrow();
+        CreatePetRequest tempPetReq = new CreatePetRequest();
+        tempPetReq.setName("TxRollbackTemp");
+        tempPetReq.setSpecies("Dog");
+        tempPetReq.setBreed("Aspin");
+        tempPetReq.setMicrochipNumber("MC-W16-TX02-" + System.currentTimeMillis());
+        tempPetReq.setOwnerId(owner.getId());
+        var targetPet = petService.create(tempPetReq);
+
         String breedBefore = targetPet.getBreed();
         long countBefore = petVaccinationRepository.count();
 
@@ -269,29 +353,38 @@ class Week16SystemVerificationTest {
                 .orElseGet(() -> vaccineRepository.save(new Vaccine("Rabies Core", "VetBio")).getId());
 
         HttpClient client = newSessionClient();
-        assertThat(login(client, "staff", "StaffPass123!").statusCode()).isEqualTo(200);
-        String csrf = fetchCsrfToken(client);
+        assertThat(login(client, "staff", staffPassword).statusCode()).isEqualTo(200);
 
-        String rollbackPayload = """
-            {
-              "petId": %d,
-              "vaccineId": %d,
-              "administeredDate": "%s",
-              "nextDueDate": "%s",
-              "simulateFailureAfterFirstWrite": true
-            }
-            """.formatted(targetPet.getId(), validVaccineId, LocalDate.now(), LocalDate.now().plusYears(1));
+        try {
+            String csrf = fetchCsrfToken(client);
+            String rollbackPayload = """
+                {
+                  "petId": %d,
+                  "vaccineId": %d,
+                  "administeredDate": "%s",
+                  "nextDueDate": "%s",
+                  "simulateFailureAfterFirstWrite": true
+                }
+                """.formatted(targetPet.getId(), validVaccineId, LocalDate.now(), LocalDate.now().plusYears(1));
 
-        HttpRequest postBad = HttpRequest.newBuilder(URI.create(url("/api/vaccinations")))
-                .header("Content-Type", "application/json")
-                .header("X-XSRF-TOKEN", csrf)
-                .POST(HttpRequest.BodyPublishers.ofString(rollbackPayload))
-                .build();
-        HttpResponse<String> resp = client.send(postBad, HttpResponse.BodyHandlers.ofString());
+            HttpRequest postBad = HttpRequest.newBuilder(URI.create(url("/api/vaccinations")))
+                    .header("Content-Type", "application/json")
+                    .header("X-XSRF-TOKEN", csrf)
+                    .POST(HttpRequest.BodyPublishers.ofString(rollbackPayload))
+                    .build();
+            HttpResponse<String> resp = client.send(postBad, HttpResponse.BodyHandlers.ofString());
 
-        assertThat(resp.statusCode()).isGreaterThanOrEqualTo(400);
-        assertThat(petVaccinationRepository.count()).isEqualTo(countBefore);
-        var petAfter = petRepository.findById(targetPet.getId()).orElseThrow();
-        assertThat(petAfter.getBreed()).isEqualTo(breedBefore);
+            assertThat(resp.statusCode()).isEqualTo(409);
+            assertThat(petVaccinationRepository.count()).isEqualTo(countBefore);
+            var petAfter = petRepository.findById(targetPet.getId()).orElseThrow();
+            assertThat(petAfter.getBreed()).isEqualTo(breedBefore);
+        } finally {
+            String csrf = fetchCsrfToken(client);
+            HttpRequest delPet = HttpRequest.newBuilder(URI.create(url("/api/pets/" + targetPet.getId())))
+                    .header("X-XSRF-TOKEN", csrf)
+                    .DELETE()
+                    .build();
+            client.send(delPet, HttpResponse.BodyHandlers.ofString());
+        }
     }
 }

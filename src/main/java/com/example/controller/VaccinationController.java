@@ -1,6 +1,7 @@
 package com.example.controller;
 
 import com.example.dto.VaccinationDTO;
+import com.example.dto.VaccinationReportDTO;
 import com.example.dto.VaccinationRequest;
 import com.example.dto.VaccineDTO;
 import com.example.service.VaccinationService;
@@ -29,6 +30,11 @@ public class VaccinationController {
     @GetMapping("/vaccinations")
     public List<VaccinationDTO> listVaccinations() {
         return vaccinationService.listVaccinations();
+    }
+
+    @GetMapping("/reports/vaccinations")
+    public List<VaccinationReportDTO> getVaccinationSummaryReport() {
+        return vaccinationService.getVaccinationSummaryReport();
     }
 
     @PostMapping("/vaccinations")

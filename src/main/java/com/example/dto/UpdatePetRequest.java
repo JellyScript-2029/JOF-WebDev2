@@ -1,28 +1,28 @@
 package com.example.dto;
 
-import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public class UpdatePetRequest {
 
-    @Size(min = 4, max = 30, message = "Microchip number must be between 4 and 30 characters")
+    @NotBlank(message = "Microchip number is required")
+    @Size(min = 4, max = 50, message = "Microchip number must be between 4 and 50 characters")
     private String microchipNumber;
 
-    @Size(min = 1, max = 50, message = "Pet name must not exceed 50 characters")
+    @NotBlank(message = "Pet name is required")
+    @Size(min = 1, max = 80, message = "Pet name must not exceed 80 characters")
     private String name;
 
-    @Size(max = 30, message = "Species must not exceed 30 characters")
+    @NotBlank(message = "Species is required")
+    @Size(max = 40, message = "Species must not exceed 40 characters")
     private String species;
 
-    @Size(max = 50, message = "Breed must not exceed 50 characters")
+    @Size(max = 80, message = "Breed must not exceed 80 characters")
     private String breed;
 
     @Min(value = 1, message = "Owner ID must be at least 1")
     private Long ownerId;
-
-    @Email(message = "Contact email must be a valid email address")
-    private String contactEmail;
 
     public UpdatePetRequest() {
     }
@@ -65,13 +65,5 @@ public class UpdatePetRequest {
 
     public void setOwnerId(Long ownerId) {
         this.ownerId = ownerId;
-    }
-
-    public String getContactEmail() {
-        return contactEmail;
-    }
-
-    public void setContactEmail(String contactEmail) {
-        this.contactEmail = contactEmail;
     }
 }
