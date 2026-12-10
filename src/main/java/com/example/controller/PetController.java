@@ -1,6 +1,7 @@
 package com.example.controller;
 
 import com.example.dto.CreatePetRequest;
+import com.example.dto.PatchPetRequest;
 import com.example.dto.PetDTO;
 import com.example.dto.UpdatePetRequest;
 import com.example.service.PetService;
@@ -61,7 +62,7 @@ public class PetController {
     }
 
     @PatchMapping("/{id}")
-    public ResponseEntity<PetDTO> patch(@PathVariable Long id, @Valid @RequestBody UpdatePetRequest request) {
+    public ResponseEntity<PetDTO> patch(@PathVariable Long id, @Valid @RequestBody PatchPetRequest request) {
         return ResponseEntity.ok(petService.patch(id, request));
     }
 

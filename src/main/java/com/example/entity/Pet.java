@@ -12,11 +12,16 @@ public class Pet {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(unique = true, nullable = false)
+    @Column(name = "microchip_number", unique = true, nullable = false, length = 50)
     private String microchipNumber;
 
+    @Column(nullable = false, length = 80)
     private String name;
+
+    @Column(nullable = false, length = 40)
     private String species;
+
+    @Column(length = 80)
     private String breed;
 
     @JsonIgnore
@@ -25,7 +30,7 @@ public class Pet {
     private PetOwner owner;
 
     @JsonIgnore
-    @OneToMany(mappedBy = "pet", cascade = { CascadeType.PERSIST, CascadeType.MERGE }, orphanRemoval = true)
+    @OneToMany(mappedBy = "pet", cascade = { CascadeType.PERSIST, CascadeType.MERGE })
     private List<PetVaccination> vaccinations = new ArrayList<>();
 
     public Pet() {
