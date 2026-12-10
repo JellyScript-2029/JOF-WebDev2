@@ -1,6 +1,7 @@
 package com.example.service;
 
 import com.example.dto.VaccinationDTO;
+import com.example.dto.VaccinationReportDTO;
 import com.example.dto.VaccinationRequest;
 import com.example.dto.VaccineDTO;
 import com.example.entity.Pet;
@@ -48,6 +49,37 @@ public class VaccinationService {
                 .stream()
                 .map(this::toDto)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<VaccinationReportDTO> getVaccinationSummaryReport() {
+        return vaccinationRepository.findVaccinationSummaryReport()
+                .stream()
+                .map(row -> new VaccinationReportDTO(
+                        ((Number) row[0]).longValue(),
+                        (String) row[1],
+                        (String) row[2],
+                        (String) row[3],
+                        (String) row[4],
+                        (String) row[5],
+                        (String) row[6],
+                        ((Number) row[7]).longValue(),
+                        (String) row[8],
+                        toLocalDate(row[9])))
+                .toList();
+    }
+
+    private java.time.LocalDate toLocalDate(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof java.sql.Date sqlDate) {
+            return sqlDate.toLocalDate();
+        }
+        if (value instanceof java.time.LocalDate localDate) {
+            return localDate;
+        }
+        return java.time.LocalDate.parse(value.toString());
     }
 
     @Transactional

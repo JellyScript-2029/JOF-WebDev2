@@ -1,6 +1,7 @@
 package com.example.security;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -29,10 +30,14 @@ public class SecurityConfig {
     }
 
     @Bean
-    public UserDetailsService userDetailsService(PasswordEncoder encoder) {
-        // Fictional test accounts provisioned with BCrypt hashes
-        String viewerPass = System.getenv().getOrDefault("APP_VIEWER_PASSWORD", "ViewerPass123!");
-        String staffPass = System.getenv().getOrDefault("APP_STAFF_PASSWORD", "StaffPass123!");
+    public UserDetailsService userDetailsService(
+            PasswordEncoder encoder,
+            @Value("${app.security.viewer-password:}") String viewerPass,
+            @Value("${app.security.staff-password:}") String staffPass) {
+        if (viewerPass == null || viewerPass.isBlank() || staffPass == null || staffPass.isBlank()) {
+            throw new IllegalStateException(
+                    "Missing required APP_VIEWER_PASSWORD or APP_STAFF_PASSWORD environment configuration.");
+        }
 
         UserDetails viewer = User.builder()
                 .username("viewer")
@@ -65,16 +70,24 @@ public class SecurityConfig {
                 .csrfTokenRequestHandler(requestHandler)
             )
             .authorizeHttpRequests(auth -> auth
-                // Public static UI assets and auth bootstrap endpoints
+                // Public static UI assets, auth bootstrap endpoints, and minimal liveness check
                 .requestMatchers("/", "/index.html", "/app.js", "/styles.css", "/favicon.ico").permitAll()
                 .requestMatchers("/api/auth/csrf", "/api/auth/login", "/api/auth/me").permitAll()
+                .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
+                .requestMatchers("/actuator/**").hasRole("STAFF")
 
                 // Authenticated read endpoints (both VIEWER and STAFF)
-                .requestMatchers(HttpMethod.GET, "/api/pets/**", "/api/owners/**", "/api/vaccines/**", "/api/vaccinations/**").hasAnyRole("VIEWER", "STAFF")
+                .requestMatchers(HttpMethod.GET,
+                        "/api/pets/**",
+                        "/api/owners/**",
+                        "/api/vaccines/**",
+                        "/api/vaccinations/**",
+                        "/api/reports/**").hasAnyRole("VIEWER", "STAFF")
 
                 // Restricted state-changing endpoints (STAFF only)
                 .requestMatchers(HttpMethod.POST, "/api/pets/**", "/api/owners/**", "/api/vaccinations/**").hasRole("STAFF")
                 .requestMatchers(HttpMethod.PUT, "/api/pets/**", "/api/owners/**").hasRole("STAFF")
+                .requestMatchers(HttpMethod.PATCH, "/api/pets/**").hasRole("STAFF")
                 .requestMatchers(HttpMethod.DELETE, "/api/pets/**", "/api/owners/**").hasRole("STAFF")
 
                 .anyRequest().authenticated()

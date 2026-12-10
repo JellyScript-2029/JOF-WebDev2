@@ -2,12 +2,24 @@ const API_BASE = "";
 
 let csrfState = { headerName: "X-XSRF-TOKEN", token: "" };
 let currentUser = null;
+let petPage = 0;
+const PET_PAGE_SIZE = 5;
+let petTotalPages = 1;
 
 function setStatus(elementId, message, isError = false) {
   const el = document.getElementById(elementId);
   if (!el) return;
   el.textContent = message;
   el.className = isError ? "status-text error" : "status-text";
+}
+
+function isStaffUser() {
+  return Boolean(
+    currentUser &&
+      currentUser.authenticated &&
+      Array.isArray(currentUser.roles) &&
+      currentUser.roles.includes("ROLE_STAFF")
+  );
 }
 
 async function refreshCsrfToken() {
@@ -45,9 +57,13 @@ async function request(path, options = {}) {
     if (response.status === 401) {
       updateAuthUI(null, "Authentication required or session expired (401). Please sign in.");
     }
-    const message = typeof body === "object" && body !== null && body.message
+    let message = typeof body === "object" && body !== null && body.message
       ? body.message
       : `Request failed (${response.status})`;
+    if (typeof body === "object" && body !== null && Array.isArray(body.errors) && body.errors.length > 0) {
+      const fieldText = body.errors.map((err) => `${err.field}: ${err.message}`).join("; ");
+      message = `${message} — ${fieldText}`;
+    }
     const error = new Error(`${message} (${response.status})`);
     error.status = response.status;
     error.details = body;
@@ -64,26 +80,30 @@ function updateAuthUI(user, customMessage = null) {
   const loginPass = document.getElementById("loginPassword");
   const loginBtn = document.getElementById("loginBtn");
   const logoutBtn = document.getElementById("logoutBtn");
+  const staffWrite = isStaffUser();
+
+  document.getElementById("petFormContainer").classList.toggle("hidden", !staffWrite);
+  document.getElementById("ownerFormContainer").classList.toggle("hidden", !staffWrite);
+  document.getElementById("vaccinationFormContainer").classList.toggle("hidden", !staffWrite);
 
   if (user && user.authenticated) {
-    const isStaff = Array.isArray(user.roles) && user.roles.includes("ROLE_STAFF");
-    badge.textContent = `Signed in as: ${user.username} (${isStaff ? "STAFF — Read/Write" : "VIEWER — Read-Only"})`;
-    status.textContent = customMessage || (isStaff
+    badge.textContent = `Signed in as: ${user.username} (${staffWrite ? "STAFF — Read/Write" : "VIEWER — Read-Only"})`;
+    status.textContent = customMessage || (staffWrite
       ? "Full CRUD and atomic vaccination workflow enabled."
       : "Read-only session active. Backend enforces 403 Forbidden on write requests.");
     status.className = "status-text";
-    loginUser.style.display = "none";
-    loginPass.style.display = "none";
-    loginBtn.style.display = "none";
-    logoutBtn.style.display = "inline-block";
+    loginUser.classList.add("hidden");
+    loginPass.classList.add("hidden");
+    loginBtn.classList.add("hidden");
+    logoutBtn.classList.remove("hidden");
   } else {
     badge.textContent = "Status: Signed out (Anonymous)";
     status.textContent = customMessage || "Sign in as viewer (read-only) or staff (full CRUD + vaccinations).";
     status.className = customMessage && customMessage.includes("(401)") ? "status-text error" : "status-text";
-    loginUser.style.display = "inline-block";
-    loginPass.style.display = "inline-block";
-    loginBtn.style.display = "inline-block";
-    logoutBtn.style.display = "none";
+    loginUser.classList.remove("hidden");
+    loginPass.classList.remove("hidden");
+    loginBtn.classList.remove("hidden");
+    logoutBtn.classList.add("hidden");
   }
 }
 
@@ -91,9 +111,14 @@ function clearWorkspaceLists() {
   document.getElementById("petsList").replaceChildren();
   document.getElementById("ownersList").replaceChildren();
   document.getElementById("vaccinationsList").replaceChildren();
+  document.getElementById("reportTableBody").replaceChildren();
+  document.getElementById("petDetailGrid").replaceChildren();
+  document.getElementById("petDetailGrid").classList.add("hidden");
   setStatus("petStatus", "Sign in to load pets.");
+  setStatus("petDetailStatus", "");
   setStatus("ownerStatus", "Sign in to load pet owners.");
   setStatus("vaccinationStatus", "Sign in to load vaccination history.");
+  setStatus("reportStatus", "Sign in to load vaccination summary report.");
 }
 
 async function reloadAllData() {
@@ -101,7 +126,8 @@ async function reloadAllData() {
     loadOwners(),
     loadPets(),
     loadVaccines(),
-    loadVaccinations()
+    loadVaccinations(),
+    loadVaccinationReport()
   ]);
 }
 
@@ -115,13 +141,14 @@ async function loadOwners() {
     const list = document.getElementById("ownersList");
     const ownerSelect = document.getElementById("petOwnerSelect");
     const selectedOwnerId = ownerSelect.value;
+    const canWrite = isStaffUser();
 
     list.replaceChildren();
     ownerSelect.innerHTML = '<option value="">-- Select Pet Owner --</option>';
 
     for (const owner of owners) {
       const opt = document.createElement("option");
-      opt.value = owner.id;
+      opt.value = String(owner.id);
       opt.textContent = `#${owner.id} — ${owner.fullName}`;
       ownerSelect.appendChild(opt);
 
@@ -136,37 +163,42 @@ async function loadOwners() {
       sub.textContent = `(${owner.email}) · Pets: ${owner.petCount ?? 0}`;
       info.append(title, sub);
 
-      const actions = document.createElement("div");
-      actions.className = "row-actions";
+      card.append(info);
 
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn-secondary";
-      editBtn.textContent = "Edit";
-      editBtn.onclick = () => {
-        document.getElementById("ownerId").value = owner.id;
-        document.getElementById("ownerFullName").value = owner.fullName;
-        document.getElementById("ownerEmail").value = owner.email;
-        document.getElementById("ownerFormHeading").textContent = `Edit Owner #${owner.id}`;
-      };
+      if (canWrite) {
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn-danger";
-      delBtn.textContent = "Delete";
-      delBtn.onclick = async () => {
-        if (!confirm(`Delete owner '${owner.fullName}' (#${owner.id})?`)) return;
-        try {
-          await request(`/api/owners/${owner.id}`, { method: "DELETE" });
-          await reloadAllData();
-          setStatus("ownerStatus", `Deleted owner #${owner.id} (${owner.fullName}).`);
-        } catch (err) {
-          setStatus("ownerStatus", err.message, true);
-        }
-      };
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn-secondary";
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => {
+          document.getElementById("ownerId").value = String(owner.id);
+          document.getElementById("ownerFullName").value = owner.fullName;
+          document.getElementById("ownerEmail").value = owner.email;
+          document.getElementById("ownerFormHeading").textContent = `Edit Owner #${owner.id}`;
+        };
 
-      actions.append(editBtn, delBtn);
-      card.append(info, actions);
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = async () => {
+          if (!confirm(`Delete owner '${owner.fullName}' (#${owner.id})?`)) return;
+          try {
+            await request(`/api/owners/${owner.id}`, { method: "DELETE" });
+            await reloadAllData();
+            setStatus("ownerStatus", `Deleted owner #${owner.id} (${owner.fullName}).`);
+          } catch (err) {
+            setStatus("ownerStatus", err.message, true);
+          }
+        };
+
+        actions.append(editBtn, delBtn);
+        card.append(actions);
+      }
+
       list.appendChild(card);
     }
 
@@ -223,26 +255,42 @@ document.getElementById("cancelOwnerBtn").addEventListener("click", resetOwnerFo
 document.getElementById("reloadOwnersBtn").addEventListener("click", loadOwners);
 
 // ============================================================================
-// 2. Pets CRUD
+// 2. Pets CRUD + Detail + Pagination
 // ============================================================================
 async function loadPets() {
   setStatus("petStatus", "Loading pets...");
   const species = document.getElementById("speciesFilter").value;
-  const query = species ? `?species=${encodeURIComponent(species)}&page=0&size=50` : "?page=0&size=50";
+  const sort = document.getElementById("petSort").value || "id,asc";
+  const params = new URLSearchParams({
+    page: String(petPage),
+    size: String(PET_PAGE_SIZE),
+    sort
+  });
+  if (species) {
+    params.set("species", species);
+  }
 
   try {
-    const page = await request(`/api/pets${query}`);
+    const page = await request(`/api/pets?${params.toString()}`);
     const pets = Array.isArray(page) ? page : (page.content || []);
+    petTotalPages = Math.max(1, page.totalPages || 1);
+
+    if (!pets.length && petPage > 0) {
+      petPage = Math.max(0, petTotalPages - 1);
+      return loadPets();
+    }
+
     const list = document.getElementById("petsList");
     const vacPetSelect = document.getElementById("vacPetSelect");
     const selectedVacPet = vacPetSelect.value;
+    const canWrite = isStaffUser();
 
     list.replaceChildren();
     vacPetSelect.innerHTML = '<option value="">-- Select Pet --</option>';
 
     for (const pet of pets) {
       const opt = document.createElement("option");
-      opt.value = pet.id;
+      opt.value = String(pet.id);
       opt.textContent = `#${pet.id} — ${pet.name} (${pet.species})`;
       vacPetSelect.appendChild(opt);
 
@@ -254,50 +302,115 @@ async function loadPets() {
       title.textContent = `#${pet.id} — ${pet.name} (${pet.species} · ${pet.breed || "Mixed"} · ${pet.microchipNumber})`;
       const sub = document.createElement("div");
       sub.className = "muted";
-      sub.textContent = `[Owner #${pet.ownerId}]`;
+      sub.textContent = pet.ownerId ? `Owner #${pet.ownerId}` : "Owner Unassigned";
       info.append(title, sub);
 
       const actions = document.createElement("div");
       actions.className = "row-actions";
 
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "btn-secondary";
-      editBtn.textContent = "Edit";
-      editBtn.onclick = () => {
-        document.getElementById("petId").value = pet.id;
-        document.getElementById("petName").value = pet.name;
-        document.getElementById("petSpecies").value = pet.species;
-        document.getElementById("petBreed").value = pet.breed || "";
-        document.getElementById("petMicrochip").value = pet.microchipNumber;
-        document.getElementById("petOwnerSelect").value = pet.ownerId;
-        document.getElementById("petFormHeading").textContent = `Edit Pet #${pet.id}`;
-      };
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className = "btn-secondary";
+      viewBtn.textContent = "View";
+      viewBtn.onclick = () => loadPetDetail(pet.id);
+      actions.appendChild(viewBtn);
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn-danger";
-      delBtn.textContent = "Delete";
-      delBtn.onclick = async () => {
-        if (!confirm(`Delete pet '${pet.name}' (#${pet.id})?`)) return;
-        try {
-          await request(`/api/pets/${pet.id}`, { method: "DELETE" });
-          await reloadAllData();
-          setStatus("petStatus", `Deleted pet #${pet.id} (${pet.name}).`);
-        } catch (err) {
-          setStatus("petStatus", err.message, true);
-        }
-      };
+      if (canWrite) {
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn-secondary";
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => {
+          document.getElementById("petId").value = String(pet.id);
+          document.getElementById("petName").value = pet.name;
+          document.getElementById("petSpecies").value = pet.species;
+          document.getElementById("petBreed").value = pet.breed || "";
+          document.getElementById("petMicrochip").value = pet.microchipNumber;
+          document.getElementById("petOwnerSelect").value = pet.ownerId != null ? String(pet.ownerId) : "";
+          document.getElementById("petFormHeading").textContent = `Edit Pet #${pet.id}`;
+        };
 
-      actions.append(editBtn, delBtn);
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = async () => {
+          if (!confirm(`Delete pet '${pet.name}' (#${pet.id})?`)) return;
+          try {
+            await request(`/api/pets/${pet.id}`, { method: "DELETE" });
+            if (pets.length === 1 && petPage > 0) {
+              petPage -= 1;
+            }
+            await reloadAllData();
+            setStatus("petStatus", `Deleted pet #${pet.id} (${pet.name}).`);
+          } catch (err) {
+            setStatus("petStatus", err.message, true);
+          }
+        };
+
+        actions.append(editBtn, delBtn);
+      }
+
       card.append(info, actions);
       list.appendChild(card);
     }
 
+    // Also populate vaccination pet dropdown with all pets if paginated
+    if (page.totalElements > pets.length) {
+      try {
+        const allPetsPage = await request("/api/pets?page=0&size=100&sort=id,asc");
+        const allPets = allPetsPage.content || [];
+        vacPetSelect.innerHTML = '<option value="">-- Select Pet --</option>';
+        for (const p of allPets) {
+          const opt = document.createElement("option");
+          opt.value = String(p.id);
+          opt.textContent = `#${p.id} — ${p.name} (${p.species})`;
+          vacPetSelect.appendChild(opt);
+        }
+      } catch (_) {}
+    }
+
     if (selectedVacPet) vacPetSelect.value = selectedVacPet;
-    setStatus("petStatus", pets.length ? `Loaded ${pets.length} pet(s).` : "No pets found.");
+
+    document.getElementById("petsPageInfo").textContent = `Page ${petPage + 1} of ${petTotalPages} (${page.totalElements ?? pets.length} total)`;
+    document.getElementById("prevPetsPageBtn").disabled = petPage <= 0;
+    document.getElementById("nextPetsPageBtn").disabled = petPage + 1 >= petTotalPages;
+
+    setStatus("petStatus", pets.length
+      ? `Showing ${pets.length} pet(s) on page ${petPage + 1}.`
+      : (species ? `No ${species} pets found.` : "No pets found."));
   } catch (err) {
     setStatus("petStatus", err.message, true);
+  }
+}
+
+async function loadPetDetail(id) {
+  const grid = document.getElementById("petDetailGrid");
+  grid.replaceChildren();
+  grid.classList.add("hidden");
+  setStatus("petDetailStatus", `Loading details for pet #${id}...`);
+
+  try {
+    const pet = await request(`/api/pets/${encodeURIComponent(id)}`);
+    const rows = [
+      ["Pet ID", pet.id],
+      ["Name", pet.name],
+      ["Species", pet.species],
+      ["Breed", pet.breed || "Mixed"],
+      ["Microchip", pet.microchipNumber],
+      ["Owner ID", pet.ownerId ?? "Unassigned"]
+    ];
+    for (const [label, value] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = String(value);
+      grid.append(dt, dd);
+    }
+    grid.classList.remove("hidden");
+    setStatus("petDetailStatus", `Loaded details for ${pet.name} (#${pet.id}).`);
+  } catch (err) {
+    setStatus("petDetailStatus", err.message, true);
   }
 }
 
@@ -307,18 +420,25 @@ function resetPetForm() {
   document.getElementById("petFormHeading").textContent = "Add New Pet";
 }
 
+document.getElementById("lookupPetForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const id = document.getElementById("lookupPetId").value.trim();
+  if (id) loadPetDetail(id);
+});
+
 document.getElementById("petForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = document.getElementById("savePetBtn");
   btn.disabled = true;
 
   const id = document.getElementById("petId").value.trim();
+  const ownerVal = document.getElementById("petOwnerSelect").value;
   const payload = {
     name: document.getElementById("petName").value.trim(),
     species: document.getElementById("petSpecies").value,
     breed: document.getElementById("petBreed").value.trim(),
     microchipNumber: document.getElementById("petMicrochip").value.trim(),
-    ownerId: Number(document.getElementById("petOwnerSelect").value)
+    ownerId: ownerVal ? Number(ownerVal) : null
   };
 
   try {
@@ -348,10 +468,29 @@ document.getElementById("petForm").addEventListener("submit", async (e) => {
 
 document.getElementById("cancelPetBtn").addEventListener("click", resetPetForm);
 document.getElementById("reloadPetsBtn").addEventListener("click", loadPets);
-document.getElementById("speciesFilter").addEventListener("change", loadPets);
+document.getElementById("speciesFilter").addEventListener("change", () => {
+  petPage = 0;
+  loadPets();
+});
+document.getElementById("petSort").addEventListener("change", () => {
+  petPage = 0;
+  loadPets();
+});
+document.getElementById("prevPetsPageBtn").addEventListener("click", () => {
+  if (petPage > 0) {
+    petPage -= 1;
+    loadPets();
+  }
+});
+document.getElementById("nextPetsPageBtn").addEventListener("click", () => {
+  if (petPage + 1 < petTotalPages) {
+    petPage += 1;
+    loadPets();
+  }
+});
 
 // ============================================================================
-// 3. Atomic Vaccination Workflow
+// 3. Atomic Vaccination Workflow & Joined SQL Report
 // ============================================================================
 async function loadVaccines() {
   try {
@@ -362,8 +501,8 @@ async function loadVaccines() {
 
     for (const v of vaccines) {
       const opt = document.createElement("option");
-      opt.value = v.id;
-      opt.textContent = `#${v.id} — ${v.name} (${v.manufacturer})`;
+      opt.value = String(v.id);
+      opt.textContent = `#${v.id} — ${v.name} (${v.manufacturer || "General"})`;
       select.appendChild(opt);
     }
     if (current) select.value = current;
@@ -399,6 +538,44 @@ async function loadVaccinations() {
   }
 }
 
+async function loadVaccinationReport() {
+  setStatus("reportStatus", "Loading joined vaccination report...");
+  try {
+    const rows = await request("/api/reports/vaccinations");
+    const tbody = document.getElementById("reportTableBody");
+    tbody.replaceChildren();
+
+    if (!rows.length) {
+      setStatus("reportStatus", "Report is empty (no pets in database).");
+      return;
+    }
+
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      const cells = [
+        `#${r.petId} ${r.petName} (${r.microchipNumber})`,
+        `${r.species} · ${r.breed || "Mixed"}`,
+        r.ownerName ? `${r.ownerName} (${r.ownerEmail})` : "Unassigned",
+        String(r.vaccinesReceived),
+        r.vaccineHistory || "None",
+        r.latestNextDueDate || "N/A"
+      ];
+      for (const val of cells) {
+        const td = document.createElement("td");
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+
+    setStatus("reportStatus", `Loaded ${rows.length} row(s) from vw_pet_vaccination_report.`);
+  } catch (err) {
+    setStatus("reportStatus", err.message, true);
+  }
+}
+
+document.getElementById("reloadReportBtn").addEventListener("click", loadVaccinationReport);
+
 document.getElementById("vaccinationForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = document.getElementById("recordVacBtn");
@@ -409,7 +586,7 @@ document.getElementById("vaccinationForm").addEventListener("submit", async (e) 
     vaccineId: Number(document.getElementById("vacVaccineSelect").value),
     administeredDate: document.getElementById("vacAdminDate").value,
     nextDueDate: document.getElementById("vacNextDueDate").value || null,
-    simulateFailure: document.getElementById("simulateFailure").checked
+    simulateFailureAfterFirstWrite: document.getElementById("simulateFailure").checked
   };
 
   try {
@@ -418,6 +595,7 @@ document.getElementById("vaccinationForm").addEventListener("submit", async (e) 
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     });
+    document.getElementById("simulateFailure").checked = false;
     await reloadAllData();
     setStatus("vaccinationStatus", `Recorded vaccination #${result.id} for ${result.petName} (${result.vaccineName}).`);
   } catch (err) {
